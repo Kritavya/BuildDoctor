@@ -29,8 +29,8 @@ beforeEach(() => {
 });
 
 describe('awsSteps', () => {
-  it('exposes the six AWS nodes in order', () => {
-    expect(awsSteps.map((s) => s.id)).toEqual(['ecr', 'securityGroup', 'ec2', 'deploy', 'health', 'dashboard']);
+  it('exposes the eight AWS nodes in order', () => {
+    expect(awsSteps.map((s) => s.id)).toEqual(['ecr', 'securityGroup', 'ec2', 'deploy', 'proxy', 'health', 'watchdog', 'dashboard']);
   });
   it('sanitizes repo names', () => {
     expect(repoSlug('https://github.com/acme/My_App.git')).toBe('my_app');
@@ -133,15 +133,15 @@ describe('securityGroup step', () => {
     expect(run.outputs).toMatchObject({ securityGroupId: 'sg-new', created: [{ type: 'sg', id: 'sg-new' }] });
   });
 
-  it('reuses an existing SG and adds the app port when missing', async () => {
+  it('reuses an existing SG and adds the app port + proxy port when missing', async () => {
     ec2.on(DescribeSecurityGroupsCommand).resolves({ SecurityGroups: [{ GroupId: 'sg-old', GroupName: 'mine', IpPermissions: [], Tags: [{ Key: 'Project', Value: 'BuildDoctor' }] }] });
     ec2.on(AuthorizeSecurityGroupIngressCommand).resolves({});
     const run = makeRun({}, { existingSecurityGroupId: 'sg-old' });
     const ctx = makeCtx(run);
     expect((await step('securityGroup').run(ctx)).ok).toBe(true);
-    expect(ec2).toHaveReceivedCommandTimes(AuthorizeSecurityGroupIngressCommand, 1);
+    expect(ec2).toHaveReceivedCommandTimes(AuthorizeSecurityGroupIngressCommand, 2);
     expect(ec2).not.toHaveReceivedCommand(CreateSecurityGroupCommand);
-    expect(run.outputs.created).toEqual([{ type: 'sg-rule', id: 'sg-old:3000:0.0.0.0/0' }]);
+    expect(run.outputs.created).toEqual([{ type: 'sg-rule', id: 'sg-old:3000:0.0.0.0/0' }, { type: 'sg-rule', id: 'sg-old:80:0.0.0.0/0' }]);
     expect(ctx.lines.join('\n')).toMatch(/Adding inbound rule tcp\/3000/);
   });
 

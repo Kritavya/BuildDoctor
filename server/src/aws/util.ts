@@ -14,6 +14,7 @@ export const timing = {
 };
 
 export const DASHBOARD_PORTS = { metrics: 18080, logs: 18081 } as const;
+export const PROXY_PORT = 80; // bd-nginx on the instance
 export const DASHBOARD_RULE_DESC = 'BuildDoctor dashboard';
 export const ROLE_NAME = 'BuildDoctorEC2Role';
 

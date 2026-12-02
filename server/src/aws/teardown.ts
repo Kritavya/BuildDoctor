@@ -12,6 +12,9 @@ import { describeSg } from './network.js';
 import { deleteEnvParams, hasEnvParams } from './deploy.js';
 import { deployServices } from './services.js';
 import { setDashboard } from './dashboard.js';
+import { runShell } from './ssm.js';
+import { proxyRemoveScript } from './proxy.js';
+import { WATCHDOG_REMOVE_SCRIPT } from './watchdog.js';
 import {
   ROLE_NAME, errMsg, errName, forgetCreated, hasRunTag, parseSgRuleId, poll, sleep, timing, wasCreated,
 } from './util.js';
@@ -40,6 +43,25 @@ export async function teardown(run: RunState): Promise<string[]> {
     await attempt('disable dashboard', async () => {
       await setDashboard(run, false);
       return 'Dashboard containers stopped and their ingress rules revoked';
+    });
+  }
+
+  // nginx proxy + watchdog on a kept instance: remove them (and the network the proxy step created).
+  // On an instance this run created they go with the instance.
+  const addons = run.outputs.hostAddons;
+  if (instanceId && !wasCreated(run, 'ec2', instanceId) && (addons?.proxy || addons?.watchdog)) {
+    await attempt('remove nginx proxy and watchdog', async () => {
+      const parts = [
+        addons.watchdog ? WATCHDOG_REMOVE_SCRIPT : '',
+        addons.proxy ? proxyRemoveScript({ network: addons.network, containers: services.map((s) => s.container) }) : '',
+        'echo removed',
+      ].filter(Boolean);
+      const res = await runShell(region, instanceId, parts.join('\n'), { comment: `BuildDoctor teardown ${run.id}`, timeoutMs: 60_000 });
+      if (res.status !== 'Success') throw new Error(`exit ${res.exitCode}: ${(res.stderr || res.stdout).trim().slice(-300)}`);
+      const what = [addons.proxy && "nginx proxy 'bd-nginx'", addons.watchdog && 'watchdog service', addons.network && `network ${addons.network}`].filter(Boolean);
+      run.outputs.hostAddons = undefined;
+      run.outputs.proxyUrl = undefined;
+      return `Removed ${what.join(', ')} from your instance ${instanceId}`;
     });
   }
 

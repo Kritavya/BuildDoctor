@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Lock, X } from 'lucide-react'
-import type { NodeId, ServicePlan } from '../contract'
+import type { NodeId, ServicePlan, WatchdogState } from '../contract'
 import type { FormState } from '../form'
 import { NODE_META, PER_SERVICE, STATUS_LABEL } from '../meta'
 import type { LogEntry, NodeView, Phase } from '../state'
 import { AdvancedFields, EnvEditor, PortField, PortsChecklist, RegionSelect, RepoFields, SizePicker, type SetForm } from './fields'
 import { DiagnosisCard, OutputView } from './Output'
-import { isDiagnosis } from '../outputs'
+import { isDiagnosis, isProxyOutput, isWatchdogState } from '../outputs'
+import { ProxyFacts, WatchdogPanel } from './AddonOutput'
 import { LogLines } from './Console'
 import { ServiceOutputView, ServiceSwitch } from './ServiceOutput'
 
@@ -24,6 +25,8 @@ interface Props {
   detectedPort?: number
   approvalActions?: string[]
   initialTab?: InspectorTab
+  /** Re-reads the watchdog state from the instance (live runs). */
+  loadWatchdog?: () => Promise<WatchdogState>
   onClose: () => void
 }
 
@@ -92,6 +95,18 @@ function Params({ node, form, set, readOnly, detectedPort, approvalActions }: {
           <PortField form={form} set={set} readOnly={readOnly} detected={detectedPort} />
         </>
       )
+    case 'proxy':
+      return (
+        <p className="param-note">
+          Runs nginx on port 80 in front of your app and sends / to the front-end service. With several services, each one is also served at /&lt;service&gt;/. The direct ports keep working.
+        </p>
+      )
+    case 'watchdog':
+      return (
+        <p className="param-note">
+          A small service on the instance requests every container each 30 seconds. After 3 misses in a row it restarts that container, so a hung app recovers without you.
+        </p>
+      )
     case 'dashboard':
       return (
         <p className="param-note">
@@ -101,7 +116,7 @@ function Params({ node, form, set, readOnly, detectedPort, approvalActions }: {
   }
 }
 
-export function Inspector({ node, view, logs, services, form, set, phase, detectedPort, approvalActions, initialTab, onClose }: Props) {
+export function Inspector({ node, view, logs, services, form, set, phase, detectedPort, approvalActions, initialTab, loadWatchdog, onClose }: Props) {
   const [tab, setTab] = useState<InspectorTab>(initialTab ?? 'parameters')
   const [shown, setShown] = useState<NodeId | null>(node)
   const [svc, setSvc] = useState<string>()
@@ -202,7 +217,11 @@ export function Inspector({ node, view, logs, services, form, set, phase, detect
                 {[...diagnoses].reverse().map((d, i) => <DiagnosisCard key={'d' + i} d={d} attempt={d.attempt} />)}
                 {extraDiag.map((d, i) => <DiagnosisCard key={'x' + i} d={d} />)}
                 {[...visibleOutputs].reverse().map((o, i) => (
-                  <OutputView key={'o' + i} data={o} index={visibleOutputs.length - 1 - i} total={visibleOutputs.length} />
+                  id === 'watchdog' && isWatchdogState(o)
+                    ? (i === 0 ? <WatchdogPanel key={'o' + i} initial={o} live={phase === 'live'} load={loadWatchdog} /> : null)
+                    : id === 'proxy' && isProxyOutput(o)
+                      ? (i === 0 ? <ProxyFacts key={'o' + i} out={o} /> : null)
+                      : <OutputView key={'o' + i} data={o} index={visibleOutputs.length - 1 - i} total={visibleOutputs.length} />
                 ))}
                 </>}
               </div>

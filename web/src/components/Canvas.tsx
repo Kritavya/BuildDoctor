@@ -40,14 +40,13 @@ interface Layout {
 }
 
 
-/** wide: local 6 / cloud 7. stacked: local 6 / cloud 4 + 3, for narrow canvases. */
+/** Local 6 / cloud 4 + 5 (deploy, proxy, health, watchdog, dashboard share a row with the health retry arc).
+ *  wide and stacked differ only in card width and gaps. */
 function buildLayout(mode: LayoutMode): Layout {
   const W = mode === 'wide' ? W_WIDE : W_STACKED
   const gap = mode === 'wide' ? GAP : GAP_STACKED
   const rowWidth = (n: number) => n * W + (n - 1) * gap
-  const rows: NodeId[][] = mode === 'wide'
-    ? [LOCAL, CLOUD]
-    : [LOCAL, CLOUD.slice(0, 4), CLOUD.slice(4)]
+  const rows: NodeId[][] = [LOCAL, CLOUD.slice(0, 4), CLOUD.slice(4)]
   const pos = {} as Layout['pos']
   const rowOf = {} as Layout['rowOf']
   const rowY: number[] = []

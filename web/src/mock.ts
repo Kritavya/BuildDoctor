@@ -10,7 +10,7 @@
 //   &scenario=monorepo      two services (web + api) with a retry on the api build and two live URLs
 //   &step=stream|streamdone the first Dockerfile mid-stream / just finished in the local model panel
 import type { Backend, LocalHealth } from './api'
-import type { ApprovalService, DeployOutputs, Diagnosis, NodeId, NodeStatus, RunConfig, RunEvent, RunState } from './contract'
+import type { ApprovalService, DeployOutputs, Diagnosis, NodeId, NodeStatus, RunConfig, RunEvent, RunState, WatchdogState } from './contract'
 
 type Entry = { d: number; ev: RunEvent | Omit<Extract<RunEvent, { type: 'log' }>, 'ts'> }
 
@@ -51,6 +51,20 @@ const BUILD_DIAGNOSIS: Diagnosis = {
     'Removed the build step, installed production dependencies only (npm ci --omit=dev) and copied just src/ into the image.',
   result: 'fixed',
   nextStep: 'Re-lint and rebuild with the corrected Dockerfile.',
+}
+
+const NGINX_IMAGE = 'nginx:1.28.0-alpine'
+
+/** Watchdog state as the instance writes it (server/src/aws/watchdog.ts), `ago` seconds before now. */
+function watchdogState(containers: Array<[name: string, port: number | 'nginx']>, ago = 0): WatchdogState {
+  const at = new Date(Date.now() - ago * 1000).toISOString().replace(/\.\d+Z$/, 'Z')
+  return {
+    intervalSec: 30, failureThreshold: 3, updatedAt: at,
+    containers: Object.fromEntries(containers.map(([name, port]) => [name, {
+      status: 'healthy', consecutiveFailures: 0, restarts: 0, lastRestartAt: null, lastCheckAt: at,
+      url: port === 'nginx' ? 'http://127.0.0.1:80/nginx-health' : `http://127.0.0.1:${port}/`,
+    }])),
+  }
 }
 
 // Strings below mirror server/src/steps/*.ts and server/src/aws/*.ts so the demo reads like a real run.
@@ -94,7 +108,7 @@ function script(cfg: RunConfig, runId: string): Entry[] {
   const port = cfg.appPort || 3000
   const region = cfg.aws.region
   const size = cfg.aws.instanceType
-  const ports = Array.from(new Set([port, ...cfg.aws.openPorts])).filter((p) => p !== 22)
+  const ports = Array.from(new Set([port, 80, ...cfg.aws.openPorts])).filter((p) => p !== 22)
   const envCount = Object.keys(cfg.env ?? {}).length
   const ip = MOCK_IP
   const appUrl = `http://${ip}:${port}/`
@@ -187,14 +201,18 @@ function script(cfg: RunConfig, runId: string): Entry[] {
   const actions = [
     `Create ECR repository ${ecrRepo} in ${region} if missing, and push the image`,
     cfg.aws.existingSecurityGroupId
-      ? `Use security group ${cfg.aws.existingSecurityGroupId} (add inbound tcp/${port} from 0.0.0.0/0 if missing)`
+      ? `Use security group ${cfg.aws.existingSecurityGroupId} (add inbound tcp/${port}, tcp/80 from 0.0.0.0/0 if missing)`
       : `Create security group with inbound ${ports.map((p) => `tcp/${p}`).join(', ')} from 0.0.0.0/0 (no SSH)`,
     cfg.aws.existingInstanceId
       ? `Deploy to existing instance ${cfg.aws.existingInstanceId} via SSM`
       : `Create EC2 instance ${size} (Amazon Linux 2023 arm64, 16 GB gp3) in ${region}; create IAM role BuildDoctorEC2Role if missing`,
   ]
   if (envCount) actions.push('Store env vars as SSM SecureString parameters')
-  actions.push(`Run container 'app' on port ${port}`)
+  actions.push(
+    `Run container 'app' on port ${port}`,
+    `Run nginx reverse proxy 'bd-nginx' on port 80 in front of 'app'; direct ports stay open`,
+    'Install a watchdog (systemd service) that restarts a container after 3 missed checks, 30s apart',
+  )
 
   node(250, 'approve', 'waiting', 'Waiting for your approval')
   log(100, 'approve', 'Pipeline paused: review the AWS changes')
@@ -229,10 +247,33 @@ function script(cfg: RunConfig, runId: string): Entry[] {
   log(800, 'deploy', 'Login Succeeded')
   node(150, 'deploy', 'success', `Container 'app' started on :${port}`)
 
+  const proxyUrl = `http://${ip}/`
+  const net = `builddoctor-${runId}`
+  node(200, 'proxy', 'running', 'Starting nginx on :80')
+  log(200, 'proxy', `Starting ${NGINX_IMAGE} as bd-nginx on :80, network ${net}`)
+  log(50, 'proxy', `  / -> app:${port}`)
+  log(500, 'proxy', `Created network ${net}`)
+  log(100, 'proxy', `Connected app to ${net}`)
+  log(400, 'proxy', 'nginx config OK')
+  log(300, 'proxy', 'bd-nginx container: Up 1 second')
+  log(300, 'proxy', `${proxyUrl}nginx-health: HTTP 200`)
+  log(200, 'proxy', `${proxyUrl} -> HTTP 200 via nginx`)
+  output(0, 'proxy', { proxyUrl, image: NGINX_IMAGE, network: net, front: 'app', routes: [`/ -> app:${port}`], app: 'HTTP 200' })
+  node(100, 'proxy', 'success', `nginx :80 -> app :${port}`)
+
   node(200, 'health', 'running', `Checking ${appUrl}`)
   log(300, 'health', `Checking ${appUrl}`)
   log(900, 'health', 'Healthy: HTTP 200')
   node(150, 'health', 'success', 'Live: HTTP 200')
+
+  node(150, 'watchdog', 'running', 'Installing watchdog')
+  log(100, 'watchdog', 'Installing builddoctor-watchdog.service: probe every 30s, docker restart after 3 misses in a row')
+  log(50, 'watchdog', `  app: http://127.0.0.1:${port}/`)
+  log(50, 'watchdog', '  bd-nginx: http://127.0.0.1:80/nginx-health')
+  log(900, 'watchdog', '  app: healthy')
+  log(20, 'watchdog', '  bd-nginx: healthy')
+  output(0, 'watchdog', watchdogState([['app', port], ['bd-nginx', 'nginx']]))
+  node(100, 'watchdog', 'success', 'Watching 2 containers every 30s')
 
   node(150, 'dashboard', 'running')
   log(100, 'dashboard', `Monitoring dashboard (cAdvisor metrics :${DASHBOARD_PORTS.metrics}, Dozzle logs :${DASHBOARD_PORTS.logs}) is available but off.`)
@@ -312,7 +353,7 @@ function monorepoScript(cfg: RunConfig, runId: string): Entry[] {
   const repoUri = `172083944099.dkr.ecr.${region}.amazonaws.com/${ecrRepo}`
   const net = `builddoctor-${runId}`
   const svcPorts = MONO_SERVICES.map((s) => s.port)
-  const ports = Array.from(new Set([...svcPorts, ...cfg.aws.openPorts])).filter((p) => p !== 22)
+  const ports = Array.from(new Set([...svcPorts, 80, ...cfg.aws.openPorts])).filter((p) => p !== 22)
   const tag = (name: string) => (name === 'web' ? runId : `${runId}-${name}`)
   const local = (name: string) => (name === 'web' ? `builddoctor/${runId}:latest` : `builddoctor/${runId}-${name}:latest`)
   const url = (port: number) => `http://${ip}:${port}/`
@@ -451,7 +492,7 @@ function monorepoScript(cfg: RunConfig, runId: string): Entry[] {
   const actions = [
     `Create ECR repository ${ecrRepo} in ${region} if missing, and push 2 images (one per service)`,
     cfg.aws.existingSecurityGroupId
-      ? `Use security group ${cfg.aws.existingSecurityGroupId} (add inbound ${svcPorts.map((p) => `tcp/${p}`).join(', ')} from 0.0.0.0/0 if missing)`
+      ? `Use security group ${cfg.aws.existingSecurityGroupId} (add inbound ${[...svcPorts, 80].map((p) => `tcp/${p}`).join(', ')} from 0.0.0.0/0 if missing)`
       : `Create security group with inbound ${ports.map((p) => `tcp/${p}`).join(', ')} from 0.0.0.0/0 (no SSH)`,
     cfg.aws.existingInstanceId
       ? `Deploy to existing instance ${cfg.aws.existingInstanceId} via SSM`
@@ -460,6 +501,8 @@ function monorepoScript(cfg: RunConfig, runId: string): Entry[] {
     `Create Docker network ${net} on the instance so the 2 services reach each other by container name`,
     ...services.map((s) => `Run container '${s.container}' (${s.name}, image ${s.image}) on port ${s.port}${Object.keys(s.injected).length ? `, with ${Object.entries(s.injected).map(([k, v]) => `${k}=${v}`).join(', ')}` : ''}`),
     ...services.filter((s) => s.unset.length).map((s) => `Env vars ${s.name} reads that were not provided: ${s.unset.join(', ')} (you may need to set ${s.unset.length > 1 ? 'them' : 'it'})`),
+    'Run nginx reverse proxy \'bd-nginx\' on port 80 (/ goes to the front-end service, every service also at /<service>/); direct ports stay open',
+    'Install a watchdog (systemd service) that restarts a container after 3 missed checks, 30s apart',
     'If the health check finds the app listening on a different port, add an inbound rule for that port from 0.0.0.0/0 to the new security group and redeploy',
   ]
   node(250, 'approve', 'waiting', 'Waiting for your approval')
@@ -504,6 +547,18 @@ function monorepoScript(cfg: RunConfig, runId: string): Entry[] {
   })
   node(150, 'deploy', 'success', '2 containers started · web :3000, api :4000')
 
+  const proxyUrl = `http://${ip}/`
+  const routes = ['/ -> app-web:3000', '/web/ -> app-web:3000', '/api/ -> app-api:4000']
+  node(200, 'proxy', 'running', 'Starting nginx on :80')
+  log(200, 'proxy', `Starting ${NGINX_IMAGE} as bd-nginx on :80, network ${net}`)
+  for (const r of routes) log(30, 'proxy', `  ${r}`)
+  log(600, 'proxy', 'nginx config OK')
+  log(300, 'proxy', 'bd-nginx container: Up 1 second')
+  log(300, 'proxy', `${proxyUrl}nginx-health: HTTP 200`)
+  log(200, 'proxy', `${proxyUrl} -> HTTP 200 via nginx`)
+  output(0, 'proxy', { proxyUrl, image: NGINX_IMAGE, network: net, front: 'web', routes, app: 'HTTP 200' })
+  node(100, 'proxy', 'success', 'nginx :80 · / -> web, 2 paths')
+
   node(200, 'health', 'running', 'Checking 2 services')
   for (const s of MONO_SERVICES) {
     log(100, 'health', `[${s.name}] Checking ${url(s.port)}`)
@@ -516,6 +571,16 @@ function monorepoScript(cfg: RunConfig, runId: string): Entry[] {
   const live = Object.fromEntries(MONO_SERVICES.map((s) => [s.name, { url: url(s.port), port: s.port, container: `app-${s.name}`, imageUri: `${repoUri}:${tag(s.name)}`, healthy: true }]))
   output(50, 'health', { appUrl: url(3000), services: Object.fromEntries(MONO_SERVICES.map((s) => [s.name, { url: url(s.port), port: s.port, healthy: true, status: 200 }])) })
   node(150, 'health', 'success', 'Live: 2 services healthy')
+
+  node(150, 'watchdog', 'running', 'Installing watchdog')
+  log(100, 'watchdog', 'Installing builddoctor-watchdog.service: probe every 30s, docker restart after 3 misses in a row')
+  for (const s of MONO_SERVICES) log(30, 'watchdog', `  app-${s.name}: http://127.0.0.1:${s.port}/`)
+  log(30, 'watchdog', '  bd-nginx: http://127.0.0.1:80/nginx-health')
+  log(900, 'watchdog', '  app-web: healthy')
+  log(20, 'watchdog', '  app-api: healthy')
+  log(20, 'watchdog', '  bd-nginx: healthy')
+  output(0, 'watchdog', watchdogState([...MONO_SERVICES.map((s) => [`app-${s.name}`, s.port] as [string, number]), ['bd-nginx', 'nginx']]))
+  node(100, 'watchdog', 'success', 'Watching 3 containers every 30s')
 
   node(150, 'dashboard', 'running')
   log(100, 'dashboard', `Monitoring dashboard (cAdvisor metrics :${DASHBOARD_PORTS.metrics}, Dozzle logs :${DASHBOARD_PORTS.logs}) is available but off.`)
@@ -691,6 +756,15 @@ export function createMockBackend(opts: MockOptions): Backend {
         ? { enabled: true, metricsUrl: `http://${ip}:${DASHBOARD_PORTS.metrics}/`, logsUrl: `http://${ip}:${DASHBOARD_PORTS.logs}/` }
         : { enabled: false }
     },
+    // Like GET /api/runs/:id/watchdog: the state file as of the last 30s tick.
+    async watchdog() {
+      await new Promise((r) => setTimeout(r, 500))
+      if (tornDown) throw new Error('watchdog needs a live run (status: torn-down)')
+      const names: Array<[string, number | 'nginx']> = mono
+        ? [['app-web', 3000], ['app-api', 4000], ['bd-nginx', 'nginx']]
+        : [['app', cfg.appPort || 3000], ['bd-nginx', 'nginx']]
+      return watchdogState(names, Math.floor(Math.random() * 30))
+    },
     // Same result lines as server/src/aws/teardown.ts.
     async teardown() {
       await new Promise((r) => setTimeout(r, 900))
@@ -698,7 +772,8 @@ export function createMockBackend(opts: MockOptions): Backend {
       const lines: string[] = []
       const c = created()
       if (c.some((x) => x.type === 'ec2')) lines.push(`EC2 instance ${MOCK_INSTANCE} terminated`)
-      else if (cfg.aws.existingInstanceId) lines.push(`Kept pre-existing instance ${cfg.aws.existingInstanceId} (${mono ? "the 'app-web', 'app-api' containers keep" : "the 'app' container keeps"} running)`)
+      else if (cfg.aws.existingInstanceId) lines.push(`Removed nginx proxy 'bd-nginx', watchdog service${mono ? '' : `, network builddoctor-${runId}`} from your instance ${cfg.aws.existingInstanceId}`)
+      if (!c.some((x) => x.type === 'ec2') && cfg.aws.existingInstanceId) lines.push(`Kept pre-existing instance ${cfg.aws.existingInstanceId} (${mono ? "the 'app-web', 'app-api' containers keep" : "the 'app' container keeps"} running)`)
       if (c.some((x) => x.type === 'sg')) lines.push(`Security group ${MOCK_SG} deleted`)
       for (const r of c.filter((x) => x.type === 'sg-rule')) {
         const [g, p, cidr] = r.id.split(':')

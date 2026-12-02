@@ -4,7 +4,7 @@ import { GetRoleCommand, IAMClient } from '@aws-sdk/client-iam';
 import { STSClient, GetCallerIdentityCommand } from '@aws-sdk/client-sts';
 import cors from 'cors';
 import express, { type Request, type Response } from 'express';
-import { approvalPlan, awsSteps, setDashboard, teardown } from './aws/steps.js';
+import { approvalPlan, awsSteps, readWatchdog, setDashboard, teardown } from './aws/steps.js';
 import { GROQ_MODEL, LOCAL_MODEL, PROVIDER, groqConfigured, groqReady, ollamaReady } from './llm/ollama.js';
 import { Engine, WORKSPACES } from './pipeline/engine.js';
 import path from 'node:path';
@@ -89,6 +89,17 @@ export function createApp(
       res.json(dashboard);
     } catch (err) {
       res.status(500).json({ error: message(err) });
+    }
+  });
+
+  app.get('/api/runs/:id/watchdog', async (req, res) => {
+    const run = getRun(req, res);
+    if (!run) return;
+    if (run.status !== 'live') return void res.status(409).json({ error: `watchdog needs a live run (status: ${run.status})` });
+    try {
+      res.json(await readWatchdog(run));
+    } catch (err) {
+      res.status(502).json({ error: message(err) });
     }
   });
 

@@ -9,7 +9,7 @@ import { errMsg, redact, sleep, timing } from './util.js';
 
 type Probe = { ok: true; status: number } | { ok: false; detail: string };
 
-async function probe(url: string, signal?: AbortSignal): Promise<Probe> {
+export async function probe(url: string, signal?: AbortSignal): Promise<Probe> {
   try {
     const timeout = AbortSignal.timeout(timing.healthRequestMs);
     const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout, redirect: 'manual' });

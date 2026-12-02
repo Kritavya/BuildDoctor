@@ -7,6 +7,7 @@ vi.mock('../src/aws/steps.js', () => ({
   approvalPlan: () => ({ actions: ['plan'] }),
   setDashboard: vi.fn(async (run: { outputs: { dashboard?: unknown } }, enabled: boolean) => (run.outputs.dashboard = { enabled })),
   teardown: vi.fn(async () => ['EC2 instance i-1 terminated']),
+  readWatchdog: vi.fn(async () => ({ intervalSec: 30, failureThreshold: 3, updatedAt: 't', containers: { app: { status: 'healthy', consecutiveFailures: 0, restarts: 0, lastRestartAt: null, lastCheckAt: 't' } } })),
 }));
 import { createApp } from '../src/index.js';
 import { Engine } from '../src/pipeline/engine.js';
@@ -38,6 +39,16 @@ describe('api', () => {
     expect(await res.json()).toEqual({ enabled: true });
     expect(store.events(run.id)).toContainEqual({ type: 'output', node: 'dashboard', data: { enabled: true } });
     expect(store.get(run.id)!.nodes.dashboard.summary).toBe('Metrics and logs running');
+  });
+
+  it('watchdog state requires a live run', async () => {
+    const run = store.create(cfg);
+    run.status = 'running';
+    expect((await fetch(`${base}/api/runs/${run.id}/watchdog`)).status).toBe(409);
+    run.status = 'live';
+    const res = await fetch(`${base}/api/runs/${run.id}/watchdog`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ intervalSec: 30, containers: { app: { status: 'healthy', restarts: 0 } } });
   });
 
   it('teardown logs each result line and marks the run torn down', async () => {

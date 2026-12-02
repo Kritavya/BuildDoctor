@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState, useSyncExternalSt
 import { ReactFlowProvider } from '@xyflow/react'
 import { CircleCheck, GitBranch, RotateCcw, ShieldCheck, X } from 'lucide-react'
 import { backend, isMock, params } from './api'
-import type { AnalysisResult, DeployOutputs, NodeId, RunEvent } from './contract'
+import { PIPELINE, type AnalysisResult, type DeployOutputs, type NodeId, type RunEvent } from './contract'
 import { defaultForm, envCount, fromRunConfig, repoLabel, toRunConfig, type FormState } from './form'
 import { NODE_META } from './meta'
 import { llmStore } from './llm'
@@ -266,7 +266,7 @@ export default function App() {
                 <span className="empty-hint-icon"><GitBranch size={16} /></span>
                 <div>
                   <p className="empty-hint-title">Paste a repo to begin</p>
-                  <p className="empty-hint-sub">These 13 steps run in order. Nothing touches AWS until you approve.</p>
+                  <p className="empty-hint-sub">These {PIPELINE.length} steps run in order. Nothing touches AWS until you approve.</p>
                 </div>
               </div>
             )}
@@ -283,6 +283,7 @@ export default function App() {
             <Inspector node={selected} view={selected ? run.nodes[selected] : undefined} logs={run.logs} services={run.services}
               form={form} set={setForm} phase={run.phase} detectedPort={detectedPort}
               approvalActions={run.approval?.actions} initialTab={urlTab ?? undefined}
+              loadWatchdog={run.runId ? () => backend.watchdog(run.runId!) : undefined}
               onClose={() => setSelected(null)} />
           </div>
 

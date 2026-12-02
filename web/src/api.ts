@@ -1,4 +1,4 @@
-import type { DeployOutputs, RunConfig, RunEvent, RunState } from './contract'
+import type { DeployOutputs, RunConfig, RunEvent, RunState, WatchdogState } from './contract'
 import { createMockBackend } from './mock'
 
 export interface LocalHealth {
@@ -21,6 +21,8 @@ export interface Backend {
   getRun(id: string): Promise<RunState>
   approve(id: string, approved: boolean): Promise<void>
   dashboard(id: string, enabled: boolean): Promise<DeployOutputs['dashboard']>
+  /** Watchdog state read from the instance; the server answers 409 unless the run is live. */
+  watchdog(id: string): Promise<WatchdogState>
   teardown(id: string): Promise<{ deleted: string[] }>
 }
 
@@ -73,6 +75,7 @@ const realBackend: Backend = {
   }),
   dashboard: (id, enabled) =>
     post(`/api/runs/${id}/dashboard`, { enabled }).then((r) => json<DeployOutputs['dashboard']>(r)),
+  watchdog: (id) => fetch(`/api/runs/${encodeURIComponent(id)}/watchdog`).then((r) => json<WatchdogState>(r)),
   teardown: (id) => post(`/api/runs/${id}/teardown`).then((r) => json<{ deleted: string[] }>(r)),
 }
 

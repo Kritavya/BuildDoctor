@@ -7,7 +7,7 @@ Paste a GitHub repo URL; BuildDoctor containerises it, checks that it runs on yo
 
 ## What it does
 
-Every run goes through the same 13 steps:
+Every run goes through the same 15 steps:
 
 1. **Clone repo**: shallow `git clone` of the repo and branch into `workspaces/<runId>/repo`.
 2. **Analyze project**: build a fact inventory of the repo (file tree, every manifest and its scripts, workspace declarations, lockfiles, run/deploy config files, port evidence with file and line, env var names), then have the local model (Ollama) turn it into a **service plan**: one entry per deployable service with its directory, build context, install/build/start commands, port and the evidence for it. The plan is checked against the inventory (directories, scripts and files exist, ports have evidence, libraries are not services, every package with server code is covered) and the problems go back to the model, with up to 4 attempts in total. Monorepos (npm/pnpm/yarn workspaces, go.work, Cargo workspaces) come out as several services.
@@ -17,11 +17,13 @@ Every run goes through the same 13 steps:
 6. **Smoke test**: run each image locally and wait up to 30 s for its port to answer HTTP (or hold a TCP connection for non-HTTP services).
 7. **Your approval**: the pipeline pauses and shows the exact AWS changes it will make. Nothing touches AWS before this.
 8. **Push to ECR**: create the repository `builddoctor/<repo-name>` if it is missing, then push the image tagged with the run id. In a monorepo every service image goes into the same repository: the primary keeps `<run-id>`, the others are tagged `<run-id>-<service>`.
-9. **Security group**: create one in the default VPC with the app port open, or every service's port in a monorepo (or reuse one you tagged). Port 22 is never opened.
+9. **Security group**: create one in the default VPC with the app port and port 80 (the nginx proxy) open, or every service's port in a monorepo (or reuse one you tagged). Port 22 is never opened.
 10. **EC2 instance**: launch a t4g instance (Amazon Linux 2023, arm64, 16 GB gp3) with the BuildDoctor IAM instance role, or reuse one you tagged. Then wait for the SSM agent to come online.
 11. **Deploy**: store env vars as SSM SecureStrings, then use SSM Run Command to pull the image and start the container `app`. A monorepo runs one container per service (`app-<service>`) on one instance, on a user-defined Docker network so services reach each other by container name. When a service reads an env var that names a service it calls (`API_URL` for `api`), and you did not set it, it gets that service's address (`http://app-api:4000`). Anything that cannot be mapped is listed at approval as "you may need to set X"; values are never invented.
-12. **Health check**: poll `http://<public-ip>:<port>/` for up to 90 s, for every service in a monorepo. On failure, collect `docker ps`, the failing container's logs and listening sockets over SSM and diagnose that service.
-13. **Dashboard**: an optional cAdvisor (metrics) + Dozzle (logs) pair on the instance, off by default and switched on from the UI.
+12. **nginx proxy**: run a pinned `nginx:1.28.0-alpine` container (`bd-nginx`) on port 80 that reaches the app containers by name over a Docker network. `/` goes to the app, or in a monorepo to the front-end service, and every service is also served at `/<service>/` with the prefix stripped. The direct ports keep working. The step checks `http://<public-ip>/nginx-health`, then `/`, and records the proxy URL. It re-runs after every redeploy, so it follows a remapped port.
+13. **Health check**: poll `http://<public-ip>:<port>/` for up to 90 s, for every service in a monorepo. On failure, collect `docker ps`, the failing container's logs and listening sockets over SSM and diagnose that service.
+14. **Watchdog**: `--restart unless-stopped` covers crashes but not hangs. A systemd service on the instance requests every container (and `bd-nginx`) every 30 s; after 3 misses in a row (connection refused or a 5 s timeout, any HTTP status counts as alive) it runs `docker restart`. Its state (`/var/lib/builddoctor/watchdog.json`) shows in the Watchdog panel.
+15. **Dashboard**: an optional cAdvisor (metrics) + Dozzle (logs) pair on the instance, off by default and switched on from the UI.
 
 ## Architecture
 
@@ -53,8 +55,10 @@ flowchart LR
     ECR["ECR<br/>builddoctor/&lt;repo&gt;"] --> SG["Security group<br/>app port, no SSH"]
     SG --> EC2["EC2 t4g (Graviton)<br/>+ IAM instance role"]
     EC2 --> SSM["SSM Run Command<br/>pull + docker run"]
-    SSM --> HC["Health check<br/>GET /"]
-    HC --> DASH["cAdvisor :18080<br/>Dozzle :18081"]
+    SSM --> NGX["nginx proxy :80<br/>bd-nginx"]
+    NGX --> HC["Health check<br/>GET /"]
+    HC --> WD["Watchdog<br/>systemd, 30 s"]
+    WD --> DASH["cAdvisor :18080<br/>Dozzle :18081"]
   end
 
   GATE -- approved --> ECR
@@ -179,7 +183,7 @@ Teardown only touches resources this run recorded as created, and re-checks thei
 - Ingress rules it added to a security group you supplied.
 - The run's image tag in ECR, and the ECR repository if this run created it and it is now empty.
 - The run's SSM SecureString env parameters.
-- On an instance you supplied: the dashboard containers and their ingress rules.
+- On an instance you supplied: the dashboard containers and their ingress rules, the `bd-nginx` proxy and its config, the watchdog service and its files, and the Docker network the proxy step created for a single-service run.
 
 **Kept**
 - The shared `BuildDoctorEC2Role` IAM role and instance profile, which later runs reuse.
@@ -229,7 +233,7 @@ BuildDoctor/
 │   │   ├── types.ts           shared contract (pipeline, events, run state)
 │   │   ├── pipeline/          engine (order, doctor loop, approval), step interface, run store
 │   │   ├── steps/             clone, analyze, dockerfile, lint, build, smoke, approve
-│   │   ├── aws/               ecr, network (security group), ec2, deploy, health, dashboard, teardown, ssm
+│   │   ├── aws/               ecr, network (security group), ec2, deploy, proxy, health, watchdog, dashboard, teardown, ssm
 │   │   └── llm/ollama.ts      the only place the model is called
 │   └── test/                  unit, mocked-AWS and local e2e tests + fixtures
 ├── web/

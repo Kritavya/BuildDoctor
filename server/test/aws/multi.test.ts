@@ -180,10 +180,11 @@ describe('securityGroup step (multi-service)', () => {
     ec2.on(AuthorizeSecurityGroupIngressCommand).resolves({});
     const run = monorepoRun({}, { existingSecurityGroupId: 'sg-1', openPorts: [80] });
     expect((await step('securityGroup').run(makeCtx(run))).ok).toBe(true);
-    // Only 4000: 3000 is already open and openPorts never widen a user-owned group.
-    expect(ec2).toHaveReceivedCommandTimes(AuthorizeSecurityGroupIngressCommand, 1);
+    // 4000 + the proxy port 80 (both shown at approval): 3000 is already open, and openPorts never widen
+    // a user-owned group (80 is here because of the proxy, not because openPorts lists it).
+    expect(ec2).toHaveReceivedCommandTimes(AuthorizeSecurityGroupIngressCommand, 2);
     expect(ec2).toHaveReceivedCommandWith(AuthorizeSecurityGroupIngressCommand, { GroupId: 'sg-1', IpPermissions: [expect.objectContaining({ FromPort: 4000 })] });
-    expect(run.outputs.created).toEqual([{ type: 'sg-rule', id: 'sg-1:4000:0.0.0.0/0' }]);
+    expect(run.outputs.created).toEqual([{ type: 'sg-rule', id: 'sg-1:4000:0.0.0.0/0' }, { type: 'sg-rule', id: 'sg-1:80:0.0.0.0/0' }]);
   });
 });
 

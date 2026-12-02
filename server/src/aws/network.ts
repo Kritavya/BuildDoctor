@@ -11,7 +11,7 @@ import type { Step } from '../pipeline/step.js';
 import type { RunState } from '../types.js';
 import { clients } from './clients.js';
 import { deployServices } from './services.js';
-import { errMsg, errName, forgetCreated, recordCreated, sgRuleId, tags, wasCreated } from './util.js';
+import { PROXY_PORT, errMsg, errName, forgetCreated, recordCreated, sgRuleId, tags, wasCreated } from './util.js';
 
 export async function describeSg(region: string, groupId: string): Promise<SecurityGroup> {
   const res = await clients(region).ec2.send(new DescribeSecurityGroupsCommand({ GroupIds: [groupId] }));
@@ -88,8 +88,13 @@ export function servicePorts(run: RunState): number[] {
   return [...new Set(deployServices(run).map((s) => s.port))];
 }
 
+// Service ports plus the nginx proxy port: what every run opens to the world (shown at approval).
+export function publicPorts(run: RunState): number[] {
+  return [...new Set([...servicePorts(run), PROXY_PORT])];
+}
+
 export function inboundPorts(run: RunState): { ports: number[]; dropped: number[] } {
-  const all = [...servicePorts(run), ...(run.config.aws.openPorts ?? [])];
+  const all = [...publicPorts(run), ...(run.config.aws.openPorts ?? [])];
   // SSH is never opened: the instance is managed through SSM.
   const dropped = all.filter((p) => p === 22);
   const ports = [...new Set(all.filter((p) => p !== 22 && Number.isInteger(p) && p > 0 && p < 65536))];
@@ -110,9 +115,9 @@ export const securityGroupStep: Step = {
           return { ok: false, summary: 'Security group not opted in', error: `Security group ${existing} is not tagged Project=BuildDoctor. Add that tag to let BuildDoctor manage its rules.` };
         }
         ctx.log(`Using existing security group ${existing} (${sg.GroupName})`);
-        // Only the service ports listed at approval; the extra openPorts are for groups we create.
+        // Only the service ports + proxy port listed at approval; the extra openPorts are for groups we create.
         let added = 0;
-        for (const port of servicePorts(run).filter((p) => p !== 22)) {
+        for (const port of publicPorts(run).filter((p) => p !== 22)) {
           if (portOpenToWorld(sg, port)) {
             ctx.log(`Port ${port} is already open`);
           } else {

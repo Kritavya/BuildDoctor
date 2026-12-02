@@ -1,6 +1,6 @@
 import {
   GitBranch, ScanSearch, FileCode2, ListChecks, Hammer, FlaskConical,
-  UserCheck, Package, ShieldHalf, Server, Rocket, HeartPulse, Gauge,
+  UserCheck, Package, ShieldHalf, Server, Rocket, Route, HeartPulse, Radar, Gauge,
   type LucideIcon,
 } from 'lucide-react'
 import type { InstanceSize, NodeId, NodeStatus } from './contract'
@@ -26,7 +26,9 @@ export const NODE_META: Record<NodeId, NodeMeta> = {
   securityGroup: { title: 'Security group', blurb: 'Open only the ports you need', icon: ShieldHalf, stage: 'cloud' },
   ec2: { title: 'EC2 instance', blurb: 'Launch or reuse a server', icon: Server, stage: 'cloud' },
   deploy: { title: 'Deploy', blurb: 'Pull the image and start it', icon: Rocket, stage: 'cloud' },
+  proxy: { title: 'nginx proxy', blurb: 'One front door on port 80', icon: Route, stage: 'cloud' },
   health: { title: 'Health check', blurb: 'Confirm the app answers', icon: HeartPulse, stage: 'cloud' },
+  watchdog: { title: 'Watchdog', blurb: 'Restart a container that hangs', icon: Radar, stage: 'cloud' },
   dashboard: { title: 'Dashboard', blurb: 'Optional metrics and logs', icon: Gauge, stage: 'cloud' },
 }
 

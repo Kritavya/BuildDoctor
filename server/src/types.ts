@@ -13,12 +13,14 @@ export type NodeId =
   | 'securityGroup'
   | 'ec2'
   | 'deploy'
+  | 'proxy'
   | 'health'
+  | 'watchdog'
   | 'dashboard';
 
 export const PIPELINE: NodeId[] = [
   'clone', 'analyze', 'dockerfile', 'lint', 'build', 'smoke',
-  'approve', 'ecr', 'securityGroup', 'ec2', 'deploy', 'health', 'dashboard',
+  'approve', 'ecr', 'securityGroup', 'ec2', 'deploy', 'proxy', 'health', 'watchdog', 'dashboard',
 ];
 
 // Edges the doctor loop can send execution back along (drawn as dashed retry edges in the UI).
@@ -153,8 +155,29 @@ export interface DeployOutputs {
   appUrl?: string;
   services?: Record<string, ServiceOutput>; // multi-service runs only, keyed by ServicePlan.name
   dashboard?: { enabled: boolean; metricsUrl?: string; logsUrl?: string };
+  proxyUrl?: string;            // http://<public-ip>/ through the bd-nginx reverse proxy
+  // What the proxy/watchdog steps put on the instance, so teardown of a pre-existing instance can remove it.
+  // network: a Docker network the proxy step created (single-service runs; multi-service runs reuse deploy's).
+  hostAddons?: { proxy?: boolean; watchdog?: boolean; network?: string };
   // sg-rule id: <groupId>:<port>:<cidr>, an ingress rule we added to a pre-existing security group.
   created: Array<{ type: 'ecr' | 'sg' | 'sg-rule' | 'ec2' | 'iam-role' | 'instance-profile'; id: string }>; // for teardown
+}
+
+// Watchdog state file on the instance (/var/lib/builddoctor/watchdog.json), keyed by container name.
+export interface WatchdogContainer {
+  status: 'healthy' | 'unhealthy';
+  consecutiveFailures: number;
+  restarts: number;
+  lastRestartAt: string | null; // ISO 8601, UTC
+  lastCheckAt: string;
+  url?: string;                 // what the watchdog probes on the instance
+}
+
+export interface WatchdogState {
+  intervalSec: number;
+  failureThreshold: number;     // consecutive misses before docker restart
+  updatedAt: string;
+  containers: Record<string, WatchdogContainer>;
 }
 
 // Server -> UI over SSE at GET /api/runs/:id/events
@@ -197,5 +220,6 @@ export interface RunState {
 //   GET  /api/runs/:id/events           SSE of RunEvent (replays history first)
 //   POST /api/runs/:id/approve          body { approved: boolean }
 //   POST /api/runs/:id/dashboard        body { enabled: boolean } -> DeployOutputs['dashboard']
+//   GET  /api/runs/:id/watchdog                                -> WatchdogState (409 unless the run is live)
 //   POST /api/runs/:id/teardown                                -> { deleted: string[] }
 //   GET  /api/health/local                                     -> { docker, ollama, model, awsAccount?, awsPermissions?: { ok, missing[] } }

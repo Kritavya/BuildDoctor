@@ -2389,6 +2389,36 @@ button.chip:hover {
   font-size: 13px;
   color: var(--ink-3);
 }
+/* watchdog panel */
+.wd-head .svc-state strong {
+  white-space: nowrap;
+}
+.wd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.copy-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.copy-btn:disabled:hover {
+  background: var(--panel);
+  color: var(--ink-2);
+}
+.facts dd.wd-facts {
+  flex-direction: column;
+  gap: 2px;
+}
+.wd-sub {
+  color: var(--ink-3);
+  font-weight: 400;
+  font-size: 12px;
+}
+.wd-error {
+  color: var(--bad);
+}
 
 .env-suggest {
   display: flex;
