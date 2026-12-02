@@ -78,7 +78,9 @@ export function createApp(
     if (typeof req.body?.enabled !== 'boolean') return void res.status(400).json({ error: 'body must be { enabled: boolean }' });
     if (run.status !== 'live') return void res.status(409).json({ error: `dashboard needs a live run (status: ${run.status})` });
     try {
-      const dashboard = await setDashboard(run, req.body.enabled);
+      // Behind the host's nginx (deploy/host) the header carries the browser's address, set by nginx itself.
+      const forwarded = process.env.TRUST_PROXY === '1' ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
+      const dashboard = forwarded ? await setDashboard(run, req.body.enabled, forwarded) : await setDashboard(run, req.body.enabled);
       // Mirror into the event stream so other tabs and replays see the new state.
       store.emit(run.id, { type: 'output', node: 'dashboard', data: dashboard });
       store.emit(run.id, {

@@ -27,7 +27,12 @@ export const START_SCRIPT = [
 
 export const STOP_SCRIPT = 'docker rm -f bd-cadvisor bd-dozzle >/dev/null 2>&1 || true; echo stopped';
 
-async function callerCidr(): Promise<string> {
+const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+// `viewerIp` is the browser's address when BuildDoctor runs behind a proxy on a server (TRUST_PROXY=1).
+// On a laptop the server and the browser share one public address, found through checkip.
+async function callerCidr(viewerIp?: string): Promise<string> {
+  if (viewerIp && IPV4.test(viewerIp)) return `${viewerIp}/32`;
   const res = await fetch('https://checkip.amazonaws.com', { signal: AbortSignal.timeout(10_000) });
   const ip = (await res.text()).trim();
   if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) throw new Error(`Unexpected response from checkip: ${ip.slice(0, 50)}`);
@@ -35,13 +40,13 @@ async function callerCidr(): Promise<string> {
 }
 
 // Idempotent: enabling twice keeps one container pair and one rule per port (stale caller IPs are revoked).
-export async function setDashboard(run: RunState, enabled: boolean): Promise<DeployOutputs['dashboard']> {
+export async function setDashboard(run: RunState, enabled: boolean, viewerIp?: string): Promise<DeployOutputs['dashboard']> {
   const region = run.config.aws.region;
   const { instanceId, securityGroupId, publicIp } = run.outputs;
   if (!instanceId || !securityGroupId || !publicIp) throw new Error('Dashboard needs a deployed instance and security group');
 
   if (enabled) {
-    const cidr = await callerCidr();
+    const cidr = await callerCidr(viewerIp);
     const res = await runShell(region, instanceId, START_SCRIPT, { comment: `BuildDoctor dashboard on ${run.id}` });
     if (res.status !== 'Success') throw new Error(`Starting dashboard containers failed: ${(res.stderr || res.stdout).trim().slice(-500)}`);
     await revokeTagged(region, securityGroupId, PORTS, DASHBOARD_RULE_DESC, cidr, run);
