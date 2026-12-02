@@ -47,6 +47,14 @@ printf '%s:%s\n' "$BASIC_USER" "$(param /builddoctor-host/BASIC_AUTH_PASSWORD | 
 chown root:nginx /etc/nginx/builddoctor.htpasswd
 chmod 640 /etc/nginx/builddoctor.htpasswd
 umask 022
+# Open demo mode: `touch /etc/builddoctor/no-auth` and run this script again. Anyone with the URL can then
+# start runs on this AWS account, so remove the file (and run this again) when the demo is over.
+if [ -e /etc/builddoctor/no-auth ]; then
+  rm -f /etc/nginx/builddoctor-auth.conf
+  echo "WARNING: password is OFF (/etc/builddoctor/no-auth exists)"
+else
+  printf 'auth_basic "BuildDoctor";\nauth_basic_user_file /etc/nginx/builddoctor.htpasswd;\n' > /etc/nginx/builddoctor-auth.conf
+fi
 
 install -m 644 deploy/host/nginx.conf /etc/nginx/nginx.conf
 install -m 644 deploy/host/builddoctor.service deploy/host/builddoctor-watchdog.service deploy/host/builddoctor-watchdog.timer /etc/systemd/system/

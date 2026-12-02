@@ -35,4 +35,6 @@ Try it: `sudo systemctl kill -s STOP builddoctor` freezes the server without kil
 
 The metrics and logs dashboard of a run is opened only to the address of the browser that turned it on. If your network leaves through several public addresses, list its ranges in `/etc/builddoctor/env.local` as `DASHBOARD_ALLOW_CIDRS=a.b.c.d/nn,...` and restart the service.
 
+To turn the password off for a demo, `sudo touch /etc/builddoctor/no-auth` and run `setup.sh` again; delete the file and run it again to turn it back on. With the password off, anyone who has the URL can start runs on your AWS account.
+
 The site is plain HTTP. Put it behind a domain with a certificate before using it for anything beyond a demo.
