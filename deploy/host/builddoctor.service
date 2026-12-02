@@ -1,0 +1,23 @@
+[Unit]
+Description=BuildDoctor API server
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+User=builddoctor
+Group=builddoctor
+SupplementaryGroups=docker
+WorkingDirectory=/opt/builddoctor/app/server
+EnvironmentFile=/etc/builddoctor/env
+ExecStart=/opt/builddoctor/app/node_modules/.bin/tsx src/index.ts
+# Crashes are handled here; hangs are handled by builddoctor-watchdog.timer.
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

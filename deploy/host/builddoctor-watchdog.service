@@ -1,0 +1,7 @@
+[Unit]
+Description=BuildDoctor host watchdog (one check)
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/builddoctor/app/deploy/host/watchdog.sh
