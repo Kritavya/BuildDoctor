@@ -224,6 +224,8 @@ export default function App() {
     unsub.current?.()
     llmStore.reset()
     dispatch({ kind: 'reset' })
+    // Forget the finished run, so a refresh shows the empty form instead of reopening it.
+    rememberRun(undefined)
     setSelected(null)
     setFormOpen(true)
   }

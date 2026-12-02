@@ -80,11 +80,13 @@ export function RunForm({ form, set, phase, detectedPort, error, services, onDep
       <footer className="runform-foot">
         {error && <p className="form-error" role="alert">{error}</p>}
         {finished ? (
-          <button type="button" className="btn btn--secondary btn--block" onClick={onNewRun}>
+          // Distinct keys: without them React turns this same DOM button into the submit button below while
+          // the click is still being handled, and the browser then submits the form (an instant re-deploy).
+          <button key="new-run" type="button" className="btn btn--secondary btn--block" onClick={onNewRun}>
             <RotateCcw size={15} /> Start a new run
           </button>
         ) : (
-          <button type="submit" className="btn btn--primary btn--block" disabled={locked}>
+          <button key="deploy" type="submit" className="btn btn--primary btn--block" disabled={locked}>
             {phase === 'starting' ? <LoaderCircle size={16} className="spin" /> : <Rocket size={16} />}
             {phase === 'setup' ? 'Deploy' : phase === 'starting' ? 'Starting' : 'Deploying'}
           </button>
