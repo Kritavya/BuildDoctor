@@ -24,7 +24,7 @@ The hosted version uses Groq for the model (no Ollama on the instance) and the i
 
 systemd restarts a process that exits. It cannot tell when a process is still running but has stopped answering (stuck event loop, exhausted connections). The watchdog checks from the outside, the way a user would, and only that kind of check catches a hang.
 
-Try it: `sudo kill -STOP $(systemctl show -p MainPID --value builddoctor)` freezes the server without killing it. systemd still reports it as active. Within about 90 seconds the watchdog restarts it, and `restarts` goes up by one in `/host/watchdog.json`.
+Try it: `sudo systemctl kill -s STOP builddoctor` freezes the server without killing it. systemd still reports it as active. Within about 90 seconds the watchdog restarts it, and `restarts` goes up by one in `/host/watchdog.json`.
 
 ## Setting up a new host
 
@@ -32,5 +32,7 @@ Try it: `sudo kill -STOP $(systemctl show -p MainPID --value builddoctor)` freez
 2. Give it an instance role with `AmazonSSMManagedInstanceCore`, `docs/iam/deploy-user-policy.json`, and `ssm:GetParameter` on `/builddoctor-host/*`.
 3. Create the two SecureString parameters `/builddoctor-host/GROQ_API_KEY` and `/builddoctor-host/BASIC_AUTH_PASSWORD`.
 4. Install `docker git nginx jq` with dnf and Node 24, then run `sudo bash deploy/host/setup.sh` (through SSM Session Manager; SSH is never opened).
+
+The metrics and logs dashboard of a run is opened only to the address of the browser that turned it on. If your network leaves through several public addresses, list its ranges in `/etc/builddoctor/env.local` as `DASHBOARD_ALLOW_CIDRS=a.b.c.d/nn,...` and restart the service.
 
 The site is plain HTTP. Put it behind a domain with a certificate before using it for anything beyond a demo.

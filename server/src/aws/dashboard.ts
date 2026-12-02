@@ -39,6 +39,11 @@ async function callerCidr(viewerIp?: string): Promise<string> {
   return `${ip}/32`;
 }
 
+function allowCidrs(): string[] {
+  return (process.env.DASHBOARD_ALLOW_CIDRS ?? '').split(',').map((c) => c.trim())
+    .filter((c) => /^\d{1,3}(\.\d{1,3}){3}\/(\d|[12]\d|3[0-2])$/.test(c) && !c.endsWith('/0'));
+}
+
 // Idempotent: enabling twice keeps one container pair and one rule per port (stale caller IPs are revoked).
 export async function setDashboard(run: RunState, enabled: boolean, viewerIp?: string): Promise<DeployOutputs['dashboard']> {
   const region = run.config.aws.region;
@@ -49,8 +54,16 @@ export async function setDashboard(run: RunState, enabled: boolean, viewerIp?: s
     const cidr = await callerCidr(viewerIp);
     const res = await runShell(region, instanceId, START_SCRIPT, { comment: `BuildDoctor dashboard on ${run.id}` });
     if (res.status !== 'Success') throw new Error(`Starting dashboard containers failed: ${(res.stderr || res.stdout).trim().slice(-500)}`);
-    await revokeTagged(region, securityGroupId, PORTS, DASHBOARD_RULE_DESC, cidr, run);
-    await authorizePorts(region, securityGroupId, PORTS, cidr, DASHBOARD_RULE_DESC, run);
+    // Some networks (a campus, an office) leave through several public addresses, so one /32 is not enough.
+    // DASHBOARD_ALLOW_CIDRS lists the ranges to open instead, e.g. "203.0.113.0/24,198.51.100.7/32".
+    const allow = allowCidrs();
+    if (allow.length) {
+      await revokeTagged(region, securityGroupId, PORTS, DASHBOARD_RULE_DESC, undefined, run);
+      for (const c of allow) await authorizePorts(region, securityGroupId, PORTS, c, DASHBOARD_RULE_DESC, run);
+    } else {
+      await revokeTagged(region, securityGroupId, PORTS, DASHBOARD_RULE_DESC, cidr, run);
+      await authorizePorts(region, securityGroupId, PORTS, cidr, DASHBOARD_RULE_DESC, run);
+    }
     run.outputs.dashboard = {
       enabled: true,
       metricsUrl: `http://${publicIp}:${DASHBOARD_PORTS.metrics}/`,

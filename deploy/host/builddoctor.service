@@ -10,6 +10,8 @@ Group=builddoctor
 SupplementaryGroups=docker
 WorkingDirectory=/opt/builddoctor/app/server
 EnvironmentFile=/etc/builddoctor/env
+# Optional machine-specific settings that setup.sh never overwrites (e.g. DASHBOARD_ALLOW_CIDRS).
+EnvironmentFile=-/etc/builddoctor/env.local
 ExecStart=/opt/builddoctor/app/node_modules/.bin/tsx src/index.ts
 # Crashes are handled here; hangs are handled by builddoctor-watchdog.timer.
 Restart=always
