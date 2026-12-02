@@ -59,9 +59,9 @@ systemctl restart nginx
 systemctl restart builddoctor-watchdog.timer
 
 for i in $(seq 1 30); do
-  curl -fsS -m 3 -o /dev/null http://127.0.0.1:4000/api/runs && break
+  curl -fsS -m 3 -o /dev/null http://127.0.0.1:4000/api/runs 2>/dev/null && break
   sleep 2
 done
 curl -fsS -m 3 -o /dev/null http://127.0.0.1:4000/api/runs || { journalctl -u builddoctor -n 40 --no-pager; echo "API did not start"; exit 1; }
 curl -fsS -m 3 http://127.0.0.1/healthz
-echo "BuildDoctor is up: commit $(git -C "$APP" rev-parse --short HEAD)"
+echo "BuildDoctor is up: commit $(sudo -u builddoctor git -C "$APP" rev-parse --short HEAD)"
